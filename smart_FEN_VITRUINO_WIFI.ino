@@ -1,8 +1,11 @@
+/  ядро ЕСП32 2.017
+//#include <AutoOTA.h>
+//AutoOTA ota("2.02", "eu1abg/Smart_Fen"); // eu1abg/Webasto_virtuino   https://github.com/eu1abg/Smart_Fen
 #include <ArduinoJson.h>
 #include <AvtoFotaNew.h>
 const char* MANIFEST_URL = "https://raw.githubusercontent.com/eu1abg/Smart_Fen/main/firmware/firmware.json";
-AvtoFotaNew fota("5.01");
-//bool otaStarted = false;
+AvtoFotaNew fota("5.012");
+bool otaStarted = false;
  #include <WiFi.h>
 //=========================================================================================
 
@@ -58,25 +61,27 @@ GButton butt1(BTN_PIN);
 
 //===========================================================================================================================================
 #include <TimerMs.h>
-TimerMs tmr1(3000, 1, 0);   // отправляем топики и делаем измерения
+TimerMs tmr1(10000, 1, 0);   // отправляем топики и делаем измерения
 TimerMs tmr2(30000, 1, 0);   // запись
-TimerMs tmr3(1500, 0, 1);
+TimerMs tmr3(500, 0, 1);     // время нажатия кнопки пульта
 TimerMs tmr4(60000, 0, 1);   // дубль ;
 TimerMs tmr5(1000, 1, 0); 
 TimerMs tmr6(500, 0, 1);
-TimerMs tmr7(5000, 1, 0);   // делаем измерения CO2 co
-TimerMs tmr8(15000, 0, 1);   // прогрев СО
-TimerMs tmr9(15000, 1, 0);   //  возвр экр
+TimerMs tmr7(30000, 1, 0);   // делаем измерения CO2 co
+TimerMs tmr8(25000, 0, 1);   // прогрев СО
+TimerMs tmr9(7000, 0, 1);   //  возвр экр
 TimerMs tmr10(7000, 0, 1); // переключ экр
 TimerMs tmr11(180000, 1, 0); //  переподкл вайфай
-TimerMs tmr12(2000, 1, 0); // измеряем батарею
+TimerMs tmr12(20000, 1, 0); // измеряем батарею
 
 TimerMs tmr13(300000, 1, 0); // обновление
-TimerMs tmr14(1500, 1, 0); //читаем температуру комнаты
-TimerMs tmr15(2500, 1, 0); //читаем влажность комнаты
-TimerMs tmr16(3000, 1, 0); //читаем давление комнаты
+TimerMs tmr14(15000, 1, 0); //читаем температуру комнаты
+TimerMs tmr15(25000, 1, 0); //читаем влажность комнаты
+TimerMs tmr16(30000, 1, 0); //читаем давление комнаты
 TimerMs tmr17(1000, 1, 0); // вывод инфы
 TimerMs tmr18(WDT_TIMEOUT*3600*1000, 0, 1);; // вочдог
+TimerMs tmr19(1700, 0, 1); // таймер отправки сообщений
+
 //=====================================================
 #include <MQUnifiedsensor.h>
 
@@ -101,69 +106,45 @@ GyverPID regulator1(3, 1, 0.5);  // регулятор охлаждения ко
 
 const char* mqtt_server = "m6.wqtt.ru"; // replace with your broker url
 const char* mqtt_username = "u_XBRH9C";  // you don't need the username and password for public connection
- const char* mqtt_password = "lOzEXIn0";
- const int mqtt_port = 14516;
+const char* mqtt_password = "lOzEXIn0";
+const int mqtt_port = 14516;
 
 
 
 WiFiClient espClient;
 PubSubClient client(espClient);
 //==============================================================================================================================
- unsigned long lastMsg = 0;
+unsigned long lastMsg = 0;
 
 
 
-  int tonePin = 14; 
-  //int gist;   // гистерезис нагрева
- // Меняются в прерывании кнопки
-volatile bool portal = 0;        // меняется в myIsr() через butt1
-
-// Меняются в MQTT callback
-volatile int edit1 = 0;          // меняется в callback()
-volatile bool switch1 = 0;       // меняется в callback()
-volatile int switch12 = 0;       // меняется в callback()
-
-// Флаги между задачами (Core0 <-> Core1)
-volatile bool otaStarted = false;  // читается в Task0, меняется в Task1
-volatile bool ekr1 = 0;            // флаг для обновления экрана
-
-// Сигналы от датчиков (если читаешь в одной задаче, а используешь в другой)
-volatile float co = 0;             // читается в Task1
-volatile float co2 = 0;            // читается в Task1
-volatile float t = 0;              // читается в Task1
-volatile float h = 0;              // читается в Task1
-volatile int p = 0;              // читается в Task1
-volatile float tb = 0;             // читается в Task1
-
-// Таймеры и флаги
-volatile bool x3 = 0;              // флаг прогрева CO
-volatile bool vent = 0;            // состояние вентилятора
-
-
- uint32_t sec, timer, minutes, seconds, hours,timerwifi,timercikl;  
- unsigned long startTime = 0, currentTime = 0;
- String str, str1, fen_time; 
- bool x, x1=0, x2=0,on=0,tx,tmw;
- float vs,dT=0; unsigned long millis_int1=0; 
+ int tonePin = 14; 
+ int gist;   // гистерезис нагрева
+ //int tust; // температура нагрева
+ float h; float t; bool on=0; int p; float dT=0;
+ uint32_t sec; uint32_t timer; uint32_t minutes; uint32_t seconds; uint32_t hours; unsigned long startTime = 0;
+ unsigned long currentTime = 0;
+ int flag=0; String str; String str1; String fen_time; float tb=0;
+  bool x,x1=0,x2=0,x3=0,txp=0,txr=1,txotpr=0; int pvrem=0, x4=0,x5=0,queueIndex=0;  uint32_t timerwifi; int x6=0; bool vent;
+  float co;float co2; float vs;unsigned long millis_int1=0; int ekr = 0; 
 //======================================================================
- int n=0,flag=0,x6=0,x4=0, x5=0, ekr = 0; 
- char buffer[100];
- 
+bool switch1 = 0; int switch12 = 0; int edit1; char buffer[100]; bool portal=0;  bool tx, ekr1; int n=0;
+uint32_t timercikl; bool tmw;
 //--------------------------------ТОПИКИ и АйДи -----------------------------------------------------------------------------------------------------
- String incommingMessage="";   uint32_t chipId = 0; 
- String vent_top;              const char* vent_topic; 
- String tb_top;                const char* tb_topic; 
- String t_top;                 const char* t_topic;                        
- String  h_top;                const char*  h_topic;                         
- String co2_top;               const char* co2_topic;                    
- String co_top;                const char* co_topic;                      
-String p_top;                const char* p_topic;                     
- String tust_top;             const char* tust_topic;
- String time_top;              const char* time_topic;
- String switch1_top;           const char* switch1_topic; 
-String switch11_top;          const char* switch11_topic;
- String edit1_top;             const char* edit1_topic; 
- String edit11_top;            const char* edit11_topic;
+String incommingMessage="";  uint32_t chipId = 0; 
+String vent_top;             const char* vent_topic; 
+String tb_top;               const char* tb_topic; 
+String t_top;                const char* t_topic;                        
+String  h_top;               const char*  h_topic;                         
+String co2_top;              const char* co2_topic;                    
+String co_top;               const char* co_topic;                      
+String p_top;               const char* p_topic;                     
+String tust_top;             const char* tust_topic;
+String time_top;             const char* time_topic;
+String switch1_top;          const char* switch1_topic; 
+String switch11_top;         const char* switch11_topic;
+String edit1_top;            const char* edit1_topic; 
+String edit11_top;           const char* edit11_topic;
 
 
 void preSetupChipId() {
@@ -212,181 +193,13 @@ void __attribute__((constructor)) beforeSetup() {preSetupChipId();}
 
 IRAM_ATTR void myIsr() {butt1.tick();} 
 //==========================================================================================================================
-TaskHandle_t TaskOnCore0;
-TaskHandle_t TaskOnCore1;
+
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// --- Задача для первого ядра (Core 0) ---
-void Task0Code(void *pvParameters) {
-  static unsigned long lastNTPcall = 0;
-  static unsigned long lastMQTTCheck = 0;
-  for (;;) { 
- client.loop(); 
- // Обновляем NTP не чаще раза в секунд
-    if (millis() - lastNTPcall >= 60000)  {if (WiFi.status() == WL_CONNECTED)  {timeClient.update();lastNTPcall = millis(); }}
-    if (millis() - lastMQTTCheck >= 3000) {if (WiFi.status() == WL_CONNECTED)  {if (!client.connected()) reconnect();      }}
-   
-  if (tmr1.tick() && otaStarted==0 && client.connected()) {
-   
- publishMessage(vent_topic,String(vent),true); 
- publishMessage(tb_topic,String(tb),true); 
- publishMessage(t_topic,String(t),true);    
- publishMessage(h_topic,String(h),true);
- publishMessage(co2_topic,String(co2),true);
- publishMessage(co_topic,String(co),true);
- publishMessage(p_topic,String(p),true);
- publishMessage(tust_topic,String(edit1),true);
- publishMessage(time_topic,fen_time.c_str(),true); 
- publishMessage(switch11_topic,String(switch12),true);
- publishMessage(edit11_topic,String(edit1),true);
-
-} 
- 
-
- vTaskDelay(100 / portTICK_PERIOD_MS); // Правильная задержка в RTOS
-
-
-  }}
-//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// --- Задача для второго ядра (Core 1) ---
-
-
-void Task1Code(void *pvParameters) {for (;;) {
-
-  // if (otaStarted) {vTaskDelay(pdMS_TO_TICKS(100));  // отдыхаем, пока идет OTA
-  //     continue;  // пропускаем всю остальную логику
-  //   }
-//=========================================================================================================================================== 
-if (tmr8.tick()) { 
- // Serial.println("делаем прробел......... ");
-  x3=1; tft.setCursor(120, 170);tft.setTextSize(2);tft.setTextColor(TFT_NAVY, TFT_BLACK); tft.print("         ");}
-
-//esp_task_wdt_reset();
- if(x3==0) { tft.setCursor(120, 170);tft.setTextSize(2);tft.setTextColor(TFT_NAVY, TFT_GREEN); tft.print(" Init СО "); co=0;co2=0; }
-// Serial.println("проверяем СО......... ");
- if(co > 35 && x3==1) { switch1 = 0;
-     if (tmr5.tick()) { tft.setCursor(120, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, TFT_RED);   tft.print("Угар.газ!");tone(tonePin, 1000, 500);tmr6.start();} 
-     if (tmr6.tick()) { tft.setCursor(120, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.print("         ");}
-    } 
-  if(co < 35 && switch1==0 && x3==1 ) {  
-  tft.setCursor(120, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.print("         ");}
-
-//=========================================================================================================================================== 
-
-
-
-if (tmr7.tick()) { //Serial.println("читаем датчики......... ");
-//----------------------------- УПРАВЛЕНИЕ вентиль БАТАРЕЕ ----------------------------------------------------------------------------
- //ledcWriteChannel(1, 100); // шим вентиль ledcWriteTone(1, 10); ledcWrite(1,255);  
-//====================================================== CO CO2 T H P ===================================================================================== 
-   MQ7.update();  co = MQ7.readSensor(); if(co < 10000) {  co =co; } else co = 9999;//esp_task_wdt_reset();
-   MQ135.update(); co2=MQ135.readSensor(); if(co2 < 10000) { co2 = co2; } else co2 = 9999;
-
-  // MQ135.setA(605.18); MQ135.setB(-3.937);  co = MQ135.readSensor(); if(co < 10000) {  co =co; } else co = 9999;
-  //  MQ135.setA(110.47); MQ135.setB(-2.862); int co2=400+MQ135.readSensor(); if(co2 < 10000) { co2 = co2; } else co2 = 9999;                                                                          
-  //   MQ135.setA(77.255); MQ135.setB(-3.18);  float Alcohol = MQ135.readSensor(); 
-  //    MQ135.setA(44.947); MQ135.setB(-3.445); float Toluen = MQ135.readSensor(); 
-  //     MQ135.setA(102.2 ); MQ135.setB(-2.473); float NH4 = MQ135.readSensor(); 
-  //      MQ135.setA(34.668); MQ135.setB(-3.369); float Aceton = MQ135.readSensor(); 
- // Serial.println("прочитали датчики......... ");
-//esp_task_wdt_reset();
-
- }
- 
-  //==================================ДИСПЛЕЙ и измерения ========================================================================================================= 
-   if (tmr12.tick()) {  //esp_task_wdt_reset(); //Serial.println("читаем батарею......... ");
-   tb = sensor1.getTempC();regulator1.input = t; regulator1.setpoint = edit1;
-   
-    // esp_task_wdt_reset();
-
-if(tb>(edit1+3)) { // esp_task_wdt_reset(); 
-//Serial.println("управляем вентилятором......... ");
-ledcWrite(25,regulator1.getResultTimer()); vent=1;} 
-  else {ledcWrite(25,0);vent=0;}
-    ekr1=1;
-     }
-
-  if (tmr14.tick()) {   t =  bme.readTemperature() - 3.5; // погрешность
- //Serial.println("читаем температуру комнаты......... ");
-   }
-  if (tmr15.tick())  { h = bme.readHumidity();}  
-  if (tmr16.tick())  {  p = pressureToMmHg(bme.readPressure());}
-
-
-  //=//===========================================================================================================================================
- if(switch1==1 && otaStarted==0) {   //esp_task_wdt_reset();
-//Serial.println("обработк вкл......... ");
-   tft.drawCircle(130, 165, 5, TFT_RED);tft.fillCircle(130, 165, 4, TFT_ORANGE);
-
- if(x1==0){ x1=1; x2=0; timer = millis();tone(tonePin, 1000, 100);}
-
-  sec = (millis() - timer) / 1000ul; seconds = (sec % 3600ul) % 60ul; minutes = (sec % 3600ul) / 60ul; hours = (sec / 3600ul);
-  sprintf (buffer, "%02d:%02d:%02d", hours, minutes,seconds ); fen_time = buffer;
-  //Serial.println("обработк буфера прошла......... ");
- //esp_task_wdt_reset();
-   if( hours == 10 && switch1==1) {digitalWrite(27, LOW); switch1=0; n=0; tone(tonePin, 500, 3000); Serial.println("таймер......... "); }
-    //Serial.print("regulator.getResultTimer() = ");Serial.println(regulator.getResultTimer());
-//Serial.println("проверка таймера прошла......... ");
-//  bool ResultTimer= regulator.getResultTimer();
-// Serial.println("Индик прошел...");
-//    if(ResultTimer==1 && flag==0) {Serial.println("Нагр..."); str=" Нагр.!"; ekr= 0xF800; x=1; digitalWrite(33, LOW);tmr3.start();flag=1;n=0;tone(tonePin, 1000, 100);}
-//    if(ResultTimer==0 && flag==1) {Serial.println("Охл..."); str=" Охл. !"; ekr= 0x001F;x=0; digitalWrite(27, LOW); tmr3.start();flag=0;n=0;tone(tonePin, 2000, 100); }
-// Serial.println("стираем...");
-
-     if (tmr5.tick()) { tft.setCursor(145, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, ekr); tft.print(str);tmr6.start(); } 
-  //Serial.println("tmr5 прошла......... ");
-     if (tmr6.tick()) { tft.setCursor(145, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.print("       "); }
-    //  Serial.println("tmr6 прошла......... ");
-      // else if(switch1==0){   }
-      // Serial.println("прошли else if..."); 
-//=========================================================================================================================================== 
-} else 
-{ //Serial.println("если выкл кнопку......... ");
- tft.drawCircle(130, 165, 5, TFT_BLACK);tft.fillCircle(130, 165, 5, TFT_BLACK); 
-if(x2==0){   x2=1; x1 = 0; tmr3.start();tone(tonePin, 2000, 100); digitalWrite(27, LOW);
-tft.setCursor(145, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.print("       "); }
-sprintf (buffer, "%02d:%02d:%02d", 0, 0, 0 ); fen_time = buffer;
-//Serial.println(" выкл кнопку......... ");
-}
-
-//===================================== Кнопка ==============================================================================================
-//Serial.println(" опрос кнопки......... ");
-if (butt1.isClick()) { tone(tonePin, 2000, 100); switch1=1; switch12=333; }
-
-if (butt1.isHolded()) {switch1=0; flag=0; switch12=0;
-tft.setCursor(145, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.print("       ");}
-//Serial.println(" прошли опрос кнопку......... ");
-//=========================================================================================================================================== 
-//Serial.println(" обн......... ");
- // if(tmr13.tick()) obnovl();   // обновление
-  //Serial.println("экран......... ");
-  ekran();
- //if(n < 5) dublclic(); //Serial.println(digitalRead(32));
-if (tmr3.tick()) {digitalWrite(33, HIGH); digitalWrite(27, HIGH); tmr4.start(); n=1; Serial.println("tmr3 ...");}
-//Serial.println("вклвыкл......... ");
- onoff();
- //if(tmw==1) {Serial.print("timercikl = "); Serial.println( (millis()-timercikl)/1000); tmw=0; delay(3000);}
-//esp_task_wdt_reset();  
-   if (tmr11.tick()) { // Serial.println("проверка вайфай......... ");
-  if (WiFi.status() != WL_CONNECTED) { 
-     WiFi.disconnect();   EEPROM.get(0, portalCfg.SSID); EEPROM.get(150, portalCfg.pass); WiFi.mode(WIFI_STA); WiFi.begin(portalCfg.SSID, portalCfg.pass); 
-     }}
-if (WiFi.status() == 3)  { tft.drawCircle(30, 100, 8, TFT_BLUE );tft.fillCircle(30, 100, 7, TFT_GREENYELLOW);  }
-   else {  tft.drawCircle(30, 100, 8, TFT_BLUE );tft.fillCircle(30, 100, 7, TFT_BLACK);}
- //Serial.println("рисуем кружек......... ");
- //if (tmr2.tick()) {EEPROM.put(100,edit1); EEPROM.put(110,switch1); EEPROM.commit(); }
- if(tmr13.tick()) obnovl();   // обновление   
-   
-    vTaskDelay(100 / portTICK_PERIOD_MS);
- }}
-
-
 
 
 //==============================================================================================================================
 void setup() { 
   Serial.begin(115200); EEPROM.begin(500);
-
-  
 //=========================================================================================
   wifisel();
 fota.setManifestURL(MANIFEST_URL);
@@ -473,10 +286,8 @@ tft.init(); tft.setRotation(0);tft.fillScreen(TFT_BLACK);
 //=========================================================================================================================================   
  digitalWrite(27, LOW); delay(500); digitalWrite(27, HIGH);
   //===========================================================================================================================
-   tmr8.start();  tmr18.start();  
+   tmr8.start();  tmr18.start();  tmr9.start();
    //=========================================================================================================================================
-xTaskCreatePinnedToCore(Task0Code,"Task0",10000,NULL,1,&TaskOnCore0,0 );
-xTaskCreatePinnedToCore(Task1Code,"Task1",10000,NULL,1,&TaskOnCore1,1 );
 /////////////// Настройка конфигурации watchdog////////////////////////
 //     esp_task_wdt_config_t wdt_config = {
 //     .timeout_ms = WDT_TIMEOUT * 1000, // конвертируем секунды в миллисекунды
@@ -493,19 +304,175 @@ xTaskCreatePinnedToCore(Task1Code,"Task1",10000,NULL,1,&TaskOnCore1,1 );
 
 //================================================
 void loop() { 
-
+// if (btnIRQ)  { btnIRQ = false; butt1.tick(); }
  
+ if (WiFi.status() == WL_CONNECTED) { client.loop();timeClient.update();
+  if (!client.connected()) reconnect();
+ if (tmr1.tick() && otaStarted==0) { txp=1;} } 
+   else {Serial.print("WiFi.status() == ");  Serial.println(WiFi.status());}
+//OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO
+ if (tmr11.tick()) { // Serial.println("проверка вайфай......... ");
+  if (WiFi.status() != WL_CONNECTED) { 
+     WiFi.disconnect();   EEPROM.get(0, portalCfg.SSID); EEPROM.get(150, portalCfg.pass); WiFi.mode(WIFI_STA); WiFi.begin(portalCfg.SSID, portalCfg.pass); 
+     }}
+ //Serial.print("edit1 =  "); Serial.println(edit1); delay(3000);
+ //Serial.print("switch1 =  "); Serial.println(switch1); delay(3000);
+ //Serial.print("incommingMessage = =  "); Serial.println(incommingMessage); delay(3000);
+ //Serial.print("analogread 34 =  "); Serial.println(analogRead(34));
+ //Serial.print("analogread 35 =  "); Serial.println(analogRead(35));
+  //click(); 
+  if (WiFi.status() == 3)  { tft.drawCircle(30, 100, 8, TFT_BLUE );tft.fillCircle(30, 100, 7, TFT_GREENYELLOW);  }
+   else {  tft.drawCircle(30, 100, 8, TFT_BLUE );tft.fillCircle(30, 100, 7, TFT_BLACK);}
+ //Serial.println("рисуем кружек......... ");
+ //if (tmr2.tick()) {EEPROM.put(100,edit1); EEPROM.put(110,switch1); EEPROM.commit(); }
+ 
+ //=========================================================================================================================================== 
+ if (tmr8.tick()) { 
+ // Serial.println("делаем прробел......... ");
+  x3=1; tft.setCursor(120, 170);tft.setTextSize(2);tft.setTextColor(TFT_NAVY, TFT_BLACK); tft.print("         ");}
+
+//esp_task_wdt_reset();
+ if(x3==0) { tft.setCursor(120, 170);tft.setTextSize(2);tft.setTextColor(TFT_NAVY, TFT_GREEN); tft.print(" Init СО "); co=0;co2=0; }
+// Serial.println("проверяем СО......... ");
+ if(co > 35 && x3==1) { switch1 = 0;
+     if (tmr5.tick()) { tft.setCursor(120, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, TFT_RED);   tft.print("Угар.газ!");tone(tonePin, 1000, 500);tmr6.start();} 
+     if (tmr6.tick()) { tft.setCursor(120, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.print("         ");}
+    } 
+  if(co < 35 && switch1==0 && x3==1 ) {  
+  tft.setCursor(120, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.print("         ");}
+
+//=========================================================================================================================================== 
+
+
+
+if (tmr7.tick()) { //Serial.println("читаем датчики......... ");
+//----------------------------- УПРАВЛЕНИЕ вентиль БАТАРЕЕ ----------------------------------------------------------------------------
+ //ledcWriteChannel(1, 100); // шим вентиль ledcWriteTone(1, 10); ledcWrite(1,255);  
+//====================================================== CO CO2 T H P ===================================================================================== 
+   MQ7.update();  co = MQ7.readSensor(); if(co < 10000) {  co =co; } else co = 9999;//esp_task_wdt_reset();
+   MQ135.update(); co2=MQ135.readSensor(); if(co2 < 10000) { co2 = co2; } else co2 = 9999;
+
+  // MQ135.setA(605.18); MQ135.setB(-3.937);  co = MQ135.readSensor(); if(co < 10000) {  co =co; } else co = 9999;
+  //  MQ135.setA(110.47); MQ135.setB(-2.862); int co2=400+MQ135.readSensor(); if(co2 < 10000) { co2 = co2; } else co2 = 9999;                                                                          
+  //   MQ135.setA(77.255); MQ135.setB(-3.18);  float Alcohol = MQ135.readSensor(); 
+  //    MQ135.setA(44.947); MQ135.setB(-3.445); float Toluen = MQ135.readSensor(); 
+  //     MQ135.setA(102.2 ); MQ135.setB(-2.473); float NH4 = MQ135.readSensor(); 
+  //      MQ135.setA(34.668); MQ135.setB(-3.369); float Aceton = MQ135.readSensor(); 
+ // Serial.println("прочитали датчики......... ");
+//esp_task_wdt_reset();
+
+ }
+ 
+  //==================================ДИСПЛЕЙ и измерения ========================================================================================================= 
+   if (tmr12.tick()) {  //esp_task_wdt_reset(); //Serial.println("читаем батарею......... ");
+   tb = sensor1.getTempC();regulator1.input = t; regulator1.setpoint = edit1;
+   
+    // esp_task_wdt_reset();
+
+if(tb>(edit1+3)) { // esp_task_wdt_reset(); 
+//Serial.println("управляем вентилятором......... ");
+ledcWrite(25,regulator1.getResultTimer()); vent=1;} 
+  else {ledcWrite(25,0);vent=0;}
+    ekr1=1;
+     }
+
+  if (tmr14.tick()) {   t =  bme.readTemperature();// - 3.5; // погрешность
+ //Serial.println("читаем температуру комнаты......... ");
+   }
+  if (tmr15.tick())  { h = bme.readHumidity();}  
+  if (tmr16.tick())  {  p = pressureToMmHg(bme.readPressure());}
+
+
+  //=//===========================================================================================================================================
+ if(switch1==1 && otaStarted==0) {   //esp_task_wdt_reset();
+//Serial.println("обработк вкл......... ");
+   tft.drawCircle(130, 165, 5, TFT_RED);tft.fillCircle(130, 165, 4, TFT_ORANGE);
+
+ if(x1==0){ x1=1; x2=0; timer = millis();tone(tonePin, 1000, 100);}
+
+  sec = (millis() - timer) / 1000ul; seconds = (sec % 3600ul) % 60ul; minutes = (sec % 3600ul) / 60ul; hours = (sec / 3600ul);
+  sprintf (buffer, "%02d:%02d:%02d", hours, minutes,seconds ); fen_time = buffer;
+  //Serial.println("обработк буфера прошла......... ");
+ //esp_task_wdt_reset();
+   if( hours == 10 && switch1==1) {digitalWrite(27, LOW);delay(10);  switch1=0; n=0; tone(tonePin, 500, 3000); Serial.println("таймер......... "); }
+    //Serial.print("regulator.getResultTimer() = ");Serial.println(regulator.getResultTimer());
+//Serial.println("проверка таймера прошла......... ");
+//  bool ResultTimer= regulator.getResultTimer();
+// Serial.println("Индик прошел...");
+//    if(ResultTimer==1 && flag==0) {Serial.println("Нагр..."); str=" Нагр.!"; ekr= 0xF800; x=1; digitalWrite(33, LOW);tmr3.start();flag=1;n=0;tone(tonePin, 1000, 100);}
+//    if(ResultTimer==0 && flag==1) {Serial.println("Охл..."); str=" Охл. !"; ekr= 0x001F;x=0; digitalWrite(27, LOW); tmr3.start();flag=0;n=0;tone(tonePin, 2000, 100); }
+// Serial.println("стираем...");
+
+     if (tmr5.tick()) { tft.setCursor(145, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, ekr); tft.print(str);tmr6.start(); } 
+  //Serial.println("tmr5 прошла......... ");
+     if (tmr6.tick()) { tft.setCursor(145, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.print("       "); }
+    //  Serial.println("tmr6 прошла......... ");
+      // else if(switch1==0){   }
+      // Serial.println("прошли else if..."); 
+//=========================================================================================================================================== 
+} else 
+{ //Serial.println("если выкл кнопку......... ");
+ tft.drawCircle(130, 165, 5, TFT_BLACK);tft.fillCircle(130, 165, 5, TFT_BLACK); 
+if(x2==0){   x2=1; x1 = 0; tmr3.start();tone(tonePin, 2000, 100); digitalWrite(27, LOW);
+tft.setCursor(145, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.print("       "); }
+sprintf (buffer, "%02d:%02d:%02d", 0, 0, 0 ); fen_time = buffer;
+//Serial.println(" выкл кнопку......... ");
 }
 
+//===================================== Кнопка ==============================================================================================
+//Serial.println(" опрос кнопки......... ");
+if (butt1.isClick()) { tone(tonePin, 2000, 100); switch1=1; switch12=333; }
+
+if (butt1.isHolded()) {switch1=0; flag=0; switch12=0;
+tft.setCursor(145, 170);tft.setTextSize(2);tft.setTextColor(TFT_WHITE, TFT_BLACK); tft.print("       ");}
+//Serial.println(" прошли опрос кнопку......... ");
+//=========================================================================================================================================== 
+//Serial.println(" обн......... ");
+  if(tmr13.tick()) obnovl();   // обновление
+  //Serial.println("экран......... ");
+  ekran();
+ if(n < 5) dublclic(); //Serial.println(digitalRead(32));
+if (tmr3.tick()) {digitalWrite(33, HIGH); digitalWrite(27, HIGH); tmr4.start(); n=1; Serial.println("tmr3 ...");}
+//Serial.println("вклвыкл......... ");
+ onoff();
+ //if(tmw==1) {Serial.print("timercikl = "); Serial.println( (millis()-timercikl)/1000); tmw=0; delay(3000);}
+//esp_task_wdt_reset();  
+ txfunction();    
+}
+//OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOoo
+void txfunction(){
+if(!txp) return;
 
 
+if(txr){
+switch (queueIndex){
+  case 0:  publishMessage(vent_topic,String(vent),true); txr=0; tmr19.start();       break;
+  case 1:  publishMessage(tb_topic,String(tb),true); txr=0; tmr19.start();           break;
+  case 2:  publishMessage(t_topic,String(t),true);   txr=0; tmr19.start();           break;
+  case 3:  publishMessage(h_topic,String(h),true);    txr=0; tmr19.start();           break;
+  case 4:  publishMessage(co2_topic,String(co2),true); txr=0; tmr19.start();          break;
+  case 5:  publishMessage(co_topic,String(co),true);   txr=0; tmr19.start();          break;
+  case 6:  publishMessage(p_topic,String(p),true);      txr=0; tmr19.start();         break;
+  case 7:  publishMessage(tust_topic,String(edit1),true); txr=0; tmr19.start();       break;
+  case 8:  publishMessage(time_topic,fen_time.c_str(),true); txr=0; tmr19.start();    break;
+  case 9:  publishMessage(switch11_topic,String(switch12),true); txr=0; tmr19.start(); break;
+  case 10: publishMessage(edit11_topic,String(edit1),true);  txr=0; tmr19.start();    break;
+}}
+
+if (tmr19.tick() &  txotpr==1 )  {queueIndex++; txr=1; } // двигаемся дальше только при успехе
+if (queueIndex==11){queueIndex=0;txp=0;txr=1; }
+}
+
+//ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+// TimerMs tmr3(1500, 0, 1);
+// TimerMs tmr4(60000, 0, 1); 
  //====================================================================================================co = analogRead(35);=======================================
-// void dublclic(){ esp_task_wdt_reset(); 
-// if(tmr3.active()) return;
+ void dublclic(){ //esp_task_wdt_reset(); 
+ if(tmr3.active()) return;
 
-//   if (flag==1) { if(tmr4.tick()){ digitalWrite(33, LOW); tmr3.start(); n=n+1; esp_task_wdt_reset(); yield(); } }
-//   if (flag==0 or switch1==0) { if(tmr4.tick()){ digitalWrite(27, LOW); tmr3.start(); n=n+1;esp_task_wdt_reset(); yield(); } } 
-// }
+   if (flag==1) { if(tmr4.tick()){ digitalWrite(33, LOW); tmr3.start(); n=n+1;  } }
+   if (flag==0 or switch1==0) { if(tmr4.tick()){ digitalWrite(27, LOW); tmr3.start(); n=n+1; } } 
+}
 //==============================================================================================================================
 void onoff(){
   if(!switch1) return;
@@ -516,12 +483,12 @@ void onoff(){
 if(flag==1 && n==1) {if(tmr4.tick()){ digitalWrite(33, LOW);tmr3.start();Serial.println("Дубль на нагрев..."); }}
 if(flag==0 && n==1) {if(tmr4.tick()){ digitalWrite(27, LOW);tmr3.start();Serial.println("Дубль на охл..."); }}
 //Serial.println("прошли условия дубль......... ");
-if(tmr17.tick()){
- Serial.print("flag---"); Serial.println(flag); 
- Serial.print("dT---"); Serial.println(dT); 
- Serial.print("n---"); Serial.println(n);
-
-}
+// if(tmr17.tick()){
+//  //Serial.print("flag---"); Serial.println(flag); 
+//  //Serial.print("dT---"); Serial.println(dT); 
+//  //Serial.print("n---"); Serial.println(n);
+//  Serial.print("txr---"); Serial.println(txr);
+// }
 //Serial.println("выходим оноф......... ");
 }
 //==============================================================================================================================
@@ -548,7 +515,7 @@ if(tmr9.tick()) {tmr10.start();
         tft.setCursor(15, 280);tft.setTextSize(3);tft.setTextColor(TFT_ORANGE, TFT_BLACK); tft.print("CO ppm ");tft.setCursor(135, 280);tft.print("     ");tft.setCursor(135, 280);tft.print(co);//tft.setCursor(135, 280);tft.print("     ");
         //tft.setCursor(15, 280);tft.setTextSize(3);tft.setTextColor(TFT_ORANGE, TFT_BLACK); tft.print(String("")+"CO ppm"+" "+co+" ");  
            } 
-if(tmr10.tick()) {
+if(tmr10.tick()) { tmr9.start(); 
         tft.drawRoundRect(1, 207, 238, 113, 20, TFT_MAGENTA);
         tft.setCursor(15, 220);tft.setTextSize(3);tft.setTextColor(TFT_YELLOW, TFT_BLACK); tft.print("Темп. ");tft.setCursor(125, 220);tft.print("     ");tft.setCursor(125, 220);tft.print(t);//tft.setCursor(125, 220);tft.print("     ");
         //tft.setCursor(15, 220);tft.setTextSize(3);tft.setTextColor(TFT_YELLOW, TFT_BLACK); tft.print(String("")+"Темп."+" "+t+" ");
@@ -559,7 +526,7 @@ if(tmr10.tick()) {
            }
 
 
-ekr1=0; //esp_task_wdt_reset(); 
+ekr1=1; //esp_task_wdt_reset(); 
 }
 //==============================================================================================================================
  void callback(char* topic, byte* payload, unsigned int length) {   String incommingMessage = ""; bool swit;
@@ -604,14 +571,13 @@ ekr1=0; //esp_task_wdt_reset();
 }
 //==============================================================================================================================
 void publishMessage(const char* topic, String payload , boolean retained){
-  if (client.publish(topic, payload.c_str(), retained))
-      Serial.println("Message publised ["+String(topic)+"]: "+payload);
+  if (client.publish(topic, payload.c_str(), retained)) { Serial.println("Message publised ["+String(topic)+"]: "+payload); txotpr=1; }
 }
+
 //==============================================================================================================================
 void reconnect() { 
- 
-  static uint32_t lastTry = 0;
-  if (millis() - lastTry < 5000) return;
+ static uint32_t lastTry = 0;
+  if (millis() - lastTry < 10000) return;
   lastTry = millis();
   
   //if (WiFi.status() == 3) { while (!client.connected()) {Serial.print("Attempting MQTT connection...");String clientId = "ESP32Client-";
